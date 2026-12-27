@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tamkeen IQA Review</title>
+<link rel="stylesheet" href="/styles.css"></head><body>
+<header><h1>Tamkeen IQA Review</h1><p>Local course submission review</p>
+<nav class="navlinks" aria-label="Page sections"><a href="#import-section">Import</a><a href="#history-section">Activity log</a></nav></header>
+<main>
+<section id="import-section"><h2>1. Import submission</h2><p class="muted">Choose the group’s Tamkeen ZIP. Files are reviewed locally in memory.</p>
+<input id="zip" type="file" accept=".zip"><div class="actions"><button id="import">Import ZIP</button><span id="message" role="status"></span></div></section>
+<div id="work" hidden>
+<section><h2>Submission overview</h2><div class="stats" id="stats"></div><p id="warning" class="muted"></p></section>
+<section><h2>2. Notification form</h2><p class="muted">Review imported values against the workbook. Edit any extraction errors.</p><div id="form" class="grid"></div>
+<details open><summary>Confirm trainee roster</summary><p class="muted">Select the rows that belong to this batch. Approved rows are preselected for convenience. Review all rows before confirming.</p><div id="roster" class="scroll"></div><label><input id="confirmed" type="checkbox"> I confirm the selected trainee roster</label></details></section>
+<section><h2>3. Course plan reference</h2><p class="muted">Enter the values from the Course Plan to compare them with the notification form. PDF field extraction is not yet available.</p><div id="course" class="grid"></div></section>
+<section><h2>4. Session and trainee evidence</h2>
+<p class="muted">Optional structured entry for this first version. Paste CSV rows from your review notes, without a header. Use ISO dates (YYYY-MM-DD) and 24-hour times. Quote values containing commas.</p>
+<div class="grid">
+<label>Course schedule<textarea id="schedule" placeholder="2026-08-16,Sunday,14:00,18:00,240,Room 1"></textarea><small>date, day, start, end, minutes, room</small></label>
+<label>Sample session plans<textarea id="samples" placeholder="2026-08-16,Sunday,14:00,18:00,240,Room 1,60+90+90"></textarea><small>date, day, start, end, minutes, room, timeline minutes</small></label>
+<label>Assessment submissions<textarea id="assessments" placeholder="Student Name,Quiz 1,2026-09-01"></textarea><small>name, assessment, submission date</small></label>
+<label>Attendance totals<textarea id="attendance" placeholder="Student Name,80,80,80"></textarea><small>name, manual hours, detailed %, analysis %</small></label>
+<label>Total course hours<input id="hours" type="number" min="0" step="any"></label>
+</div><h3>Scheduled assessment dates</h3><div class="grid" id="dates"></div></section>
+<section><h2>5. Review checks</h2><button id="check">Run checks</button><div id="results"></div><div class="actions"><button id="export" disabled>Export review CSV</button></div></section>
+<section><h2>Document inventory</h2><label>Filter files<input id="filter" placeholder="Filename or category"></label><div id="inventory" class="scroll"></div></section>
+</div>
+<section id="history-section"><h2>Activity log</h2><p class="muted">The latest 200 imports and review runs are stored locally. Student names and IDs are excluded.</p>
+<div class="actions"><button id="refresh-history">Refresh log</button></div><div id="history" class="scroll" aria-live="polite"></div></section>
+<p class="muted">IQA review aid. Filename matches indicate possible documents. Content, approval validity, signatures and attendance require review.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+async function loadHistory(){try{let r=await fetch('/history');if(!r.ok)throw Error('Could not load activity log');let rows=await r.json();$('history').replaceChildren(makeTable(['Time (UTC)','Event','Files','Matches','Reviews'],rows.map(x=>[x.created_at,x.event,x.file_count,x.match_count,x.review_count])));if(!rows.length)$('history').textContent='No activity recorded yet.'}catch(e){$('history').textContent=e.message}}
+$('refresh-history').onclick=loadHistory;
+loadHistory();
+const fields={program:'Program name',awarding_body:'Awarding body',provider:'Training provider',certificate:'Certificate type',batch_start:'Batch start date',batch_end:'Batch end date',session_start:'Session start time',session_end:'Session end time',classroom:'Classroom',trainer:'Assigned trainer'};
+const compare=['program','awarding_body','batch_start','batch_end','session_start','session_end','classroom','trainer'];
+const kinds=['Pre-test','Quiz 1','Quiz 2','Post-test'];
+kinds.forEach(k=>{let l=document.createElement('label');l.textContent=k;let i=document.createElement('input');i.type='date';i.dataset.kind=k;l.append(i);$('dates').append(l)});
+function csvRows(id,keys){return $(id).value.trim().split(/\r?\n/).filter(x=>x.trim()).map(line=>{let cells=(line.match(/("(?:[^"]|"")*"|[^,]*)(,|$)/g)||[]).filter((x,i,a)=>x!==''||i<a.length-1).map(x=>x.replace(/,$/,'').trim().replace(/^"|"$/g,'').replaceAll('""','"'));if(cells.length!==keys.length)throw Error(id+': expected '+keys.length+' columns');return Object.fromEntries(keys.map((k,i)=>[k,cells[i]]))})}
+let state=null, checks=[];
+function makeTable(headers,rows){const table=document.createElement('table');let tr=table.insertRow();headers.forEach(h=>{let th=document.createElement('th');th.textContent=h;tr.append(th)});rows.forEach(row=>{let r=table.insertRow();row.forEach(v=>{r.insertCell().textContent=String(v??'')})});return table}
+function inputs(container,keys,values){$(container).replaceChildren();keys.forEach(k=>{let l=document.createElement('label');l.textContent=fields[k];let i=document.createElement('input');i.id=container+'_'+k;i.value=values[k]||'';l.append(i);$(container).append(l)})}
+function values(prefix,keys){return Object.fromEntries(keys.map(k=>[k,$(prefix+'_'+k).value.trim()]))}
+function inventory(){let q=$('filter').value.toLowerCase();$('inventory').replaceChildren(makeTable(['File','Category'],state.files.filter(f=>(f.path+' '+f.category).toLowerCase().includes(q)).map(f=>[f.path,f.category])))}
+$('filter').oninput=inventory;
+$('import').onclick=async()=>{let f=$('zip').files[0];if(!f){$('message').textContent='Select a ZIP first.';return} $('message').textContent='Importing…';try{let r=await fetch('/inventory',{method:'POST',body:f});let data=await r.json();if(!r.ok)throw Error(data.error);state=data;checks=[];$('work').hidden=false;$('message').textContent='Imported '+f.name;
+$('stats').replaceChildren();[['Files',data.files.length],['Trainee rows',(data.notification.roster||[]).length],['Categories found',Object.values(data.counts).filter(Boolean).length]].forEach(([label,n])=>{let d=document.createElement('div');d.className='stat';let s=document.createElement('strong');s.textContent=n;d.append(s,document.createTextNode(label));$('stats').append(d)});
+$('warning').textContent=data.error||(!data.notification.roster?'No notification form detected. Check the filename and include the XLSX.':'Verify the roster and document categories before relying on results.');
+inputs('form',Object.keys(fields),data.notification);inputs('course',compare,{});
+let rt=makeTable(['Include','Name','Status','Row'],[]);(data.notification.roster||[]).forEach(x=>{let r=rt.insertRow(),c=r.insertCell(),i=document.createElement('input');i.type='checkbox';i.checked=x.status.toLowerCase()==='approved';i.value=x.row;i.onchange=()=>{$('confirmed').checked=false};c.append(i);[x.name,x.status,x.row].forEach(v=>r.insertCell().textContent=v)});$('roster').replaceChildren(rt);$('confirmed').checked=false;
+$('results').replaceChildren();$('export').disabled=true;inventory();loadHistory();
+}catch(e){$('message').textContent=e.message}};
+$('check').onclick=async()=>{try{let sessionKeys=['date','day','start','end','minutes','room'];let payload={roster_confirmed:$('confirmed').checked,selected_rows:[...$('roster').querySelectorAll('input:checked')].map(i=>Number(i.value)),counts:state.counts,notification:{...state.notification,...values('form',Object.keys(fields))},course:values('course',compare),
+schedule:csvRows('schedule',sessionKeys),samples:csvRows('samples',[...sessionKeys,'timeline']),assessments:csvRows('assessments',['name','assessment','date']),attendance:csvRows('attendance',['name','manual_hours','detailed_pct','analysis_pct']),course_hours:$('hours').value,assessment_dates:Object.fromEntries([...$('dates').querySelectorAll('input')].map(i=>[i.dataset.kind,i.value]))};
+let r=await fetch('/validate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});checks=await r.json();if(!r.ok)throw Error(checks.error);let wrap=document.createElement('div');wrap.className='scroll';wrap.append(makeTable(['Check','Status','Details'],checks.map(c=>[c.label,c.status,c.detail])));$('results').replaceChildren(wrap);$('export').disabled=false;loadHistory()}catch(e){$('results').textContent=e.message}};
+$('export').onclick=()=>{let quote=s=>'"'+String(s).replaceAll('"','""')+'"';let csv=[['Check','Status','Details'],...checks.map(c=>[c.label,c.status,c.detail])].map(r=>r.map(quote).join(',')).join('\r\n');let a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));a.download='tamkeen-iqa-review.csv';a.click();URL.revokeObjectURL(a.href)};
+</script></body></html>
